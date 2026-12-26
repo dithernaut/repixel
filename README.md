@@ -147,7 +147,8 @@ Theme names take priority. Invalid palettes return an error.
   Example: `-p "#000,#555,#aaa,#fff"` is `mono`.
 - Eight digits: `#RRGGBBAA` means CSS (alpha last); bare `AARRGGBB` means
   Paint.NET `.txt` (alpha first).
-- Alpha is always dropped, never applied. Repixel recolors opaque flat art.
+- Alpha in palette colors is always dropped, never applied. Transparency comes
+  from the source image.
 - In files, shorthand requires `#`: use `#300`, not `300`.
 - In typed lists, bare shorthand is accepted: `000` is valid.
 
@@ -173,6 +174,16 @@ You can change this behavior:
 - `--fit exact` skips sources whose shade count does not match.
 
 `--max-shades` rejects sources with too many colors. Its default is 64.
+
+### Transparency
+
+Recoloring keeps the source's transparency. Fully transparent pixels do not
+count as a shade, so a sprite with 4 colors on a transparent background matches
+a 4-color palette. Semi-transparent pixels are recolored and keep their alpha.
+
+MP4 has no alpha channel. In recolored MP4s, transparent pixels are black and
+semi-transparent pixels are solid. Use APNG, WebP, or ProRes to keep
+transparency.
 
 ### Mixing new shades
 
@@ -298,9 +309,11 @@ every upgrade.
 1. Extracts the source to frames, cached in `~/.cache/repixel` (keyed by full
    path, and re-extracted automatically when the file changes).
 2. Crops them, if `--crop` was given.
-3. Detects the source's flat colors, sorted darkest → lightest.
+3. Detects the source's flat colors, sorted darkest → lightest. Fully
+   transparent pixels are left out.
 4. Maps each shade to the theme color at the same position, via a sentinel
-   color so overlapping source/target values can't collide.
+   color so overlapping source/target values can't collide. Source alpha is
+   kept.
 5. Upscales ×`SCALE` with nearest-neighbor and encodes each requested format.
 
 Steps 4 and 5 are pixel-exact: sources are promoted to sRGB TrueColor before

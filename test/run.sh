@@ -139,6 +139,84 @@ O="$WORK/o7"; run "$FIX/still2.png" -p six -o "$O" --formats apng >/dev/null
 check "6-color palette on 2 shades -> real palette entries only" \
   "000000,FFFFFF" "$(colors_of "$O/still2/six/still2_six_1x.png")"
 
+section "transparency"
+
+ALPHA="$WORK/alpha"; mkdir -p "$ALPHA"
+rgba_of() {
+  magick "$1" -alpha on -depth 8 -unique-colors txt: 2>/dev/null \
+    | grep -oiE '#[0-9A-F]{8}' | tr '[:lower:]' '[:upper:]' | tr -d '#' \
+    | sort -u | paste -sd, -
+}
+APAL="141B1E,133940,D08487,FFCCAA"
+AWANT="00000000,133940FF,141B1EFF,D08487FF,FFCCAAFF"
+
+magick -size 8x8 xc:'#FF00FF00' xc:'#000000' xc:'#555555' xc:'#AAAAAA' xc:'#FFFFFF' \
+  +append -depth 8 "PNG32:$ALPHA/clear.png"
+O="$WORK/a1"; OUT="$(run "$ALPHA/clear.png" -p "$APAL" -o "$O" -x 2 --fit exact --formats apng,webp,svg)"
+AD="$O/clear/custom"
+check "transparent + 4 colors fits a 4-color palette exactly" "$AWANT" \
+  "$(rgba_of "$AD/clear_custom_1x.png")"
+check "scaled png keeps transparency" "$AWANT" "$(rgba_of "$AD/clear_custom_2x.png")"
+check "svg leaves transparent pixels empty" "256" \
+  "$(grep -c '<rect' "$AD/clear_custom_1x.svg")"
+if command -v cwebp >/dev/null 2>&1; then
+  check "webp keeps transparency" "$AWANT" "$(rgba_of "$AD/clear_custom_2x.webp")"
+fi
+OUT="$(run "$ALPHA/clear.png" --list-colors)"
+check "--list-colors leaves transparent out" "yes" \
+  "$([[ "$OUT" == *"4 shades"* ]] && echo yes || echo no)"
+
+magick -size 8x8 xc:'#00000000' xc:'#000000' xc:'#FFFFFF80' xc:'#FFFFFF' \
+  +append -colorspace gray -depth 8 "$ALPHA/semi.png"
+O="$WORK/a2"; run "$ALPHA/semi.png" -p duo -o "$O" -x 2 --formats apng >/dev/null
+check "semi-transparent pixels recolor and keep their alpha (gray source)" \
+  "00000000,112233FF,EEDDCC80,EEDDCCFF" "$(rgba_of "$O/semi/duo/semi_duo_2x.png")"
+
+magick -size 8x8 xc:none "$ALPHA/empty.png"
+OUT="$(run "$ALPHA/empty.png" -p duo -o "$WORK/a3" --formats apng)"
+check "a fully transparent source is skipped" "yes" \
+  "$([[ "$OUT" == *"no colors detected"* ]] && echo yes || echo no)"
+OUT="$(run "$ALPHA/empty.png" --list-colors)"
+check "--list-colors reports 0 shades for a fully transparent source" "yes" \
+  "$([[ "$OUT" == *"0 shades"* ]] && echo yes || echo no)"
+
+magick -size 8x8 xc:none xc:'#FFFFFF' +append -depth 1 \
+  -define png:color-type=0 -define png:bit-depth=1 "$ALPHA/bit.png"
+O="$WORK/a5"; run "$ALPHA/bit.png" -p FB6C76 -o "$O" -x 2 --formats apng >/dev/null
+check "1-bit grayscale silhouette keeps transparency" "00000000,FB6C76FF" \
+  "$(rgba_of "$O/bit/custom/bit_custom_2x.png")"
+
+for i in 0 1 2 3; do
+  magick -size 32x8 xc:none -fill '#000000' -draw "rectangle $((i*8)),0 $((i*8+3)),7" \
+    -fill '#FFFFFF' -draw "rectangle $((i*8+4)),0 $((i*8+7)),7" \
+    -depth 8 "PNG32:$ALPHA/m_$((i+1)).png"
+done
+magick -size 32x8 xc:'#FFFFFF' "$ALPHA/m_5.png"
+ffmpeg -nostdin -v error -y -framerate 12 -i "$ALPHA/m_%d.png" \
+  -plays 0 -pix_fmt rgba -f apng "$ALPHA/move.png"
+O="$WORK/a4"; run "$ALPHA/move.png" -p duo -o "$O" -x 2 --formats apng,webp,mp4,mov >/dev/null
+AD="$O/move/duo"
+ffmpeg -nostdin -v error -y -i "$AD/move_duo_2x.png" -pix_fmt rgba "$ALPHA/out_%d.png"
+check "animation keeps transparency with no trails" \
+  "00000000,112233FF,EEDDCCFF 112233FF 00000000" \
+  "$(rgba_of "$ALPHA/out_3.png") $(magick "$ALPHA/out_3.png" -alpha on -depth 8 \
+     -format '%[hex:p{33,0}] %[hex:p{1,0}]' info:)"
+check "opaque frames in a transparent animation stay opaque" "EEDDCCFF" \
+  "$(rgba_of "$ALPHA/out_5.png")"
+if command -v img2webp >/dev/null 2>&1; then
+  check "animated webp keeps transparency" "00000000" \
+    "$(magick "$AD/move_duo_1x.webp" -coalesce -delete 0,2--1 -alpha on -depth 8 \
+       -format '%[hex:p{30,0}]' info:)"
+fi
+ffmpeg -nostdin -v error -y -i "$AD/move_duo_64x16_prores.mov" -frames:v 1 \
+  -pix_fmt rgba "$ALPHA/mov.png"
+check "prores keeps transparency" "0" \
+  "$(magick "$ALPHA/mov.png" -format '%[fx:p{60,8}.a]' info:)"
+ffmpeg -nostdin -v error -y -i "$AD/move_duo_64x16.mp4" -frames:v 1 "$ALPHA/mp4.png"
+check "mp4 shows transparent pixels as black" "yes" \
+  "$(magick "$ALPHA/mp4.png" -format '%[fx:p{60,8}.intensity<0.03?1:0]' info: \
+     | grep -q '^1$' && echo yes || echo no)"
+
 section "--mix (blend space)"
 
 O="$WORK/x1"; run "$FIX/still4.png" -p grayscale -o "$O" --mix srgb --formats apng >/dev/null

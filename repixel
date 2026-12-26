@@ -8,7 +8,8 @@
 #
 # Without -p or -A, source colors stay unchanged. With a palette, colors map
 # darkest to lightest; --fit adapts mismatched shade counts and --mix controls
-# any colors created between palette entries.
+# any colors created between palette entries. Transparency is preserved and
+# never uses a palette color; mp4 has no alpha, so it shows black there.
 #
 # Results land in ./out by default. Cropping happens before recoloring and
 # scaling; --split cuts animations at exact frame numbers.
@@ -441,6 +442,11 @@ extract_frames() {
         || ! -d "$fdir" || -z "$(ls -A "$fdir" 2>/dev/null)" ]]; then
     rm -rf "$kdir"; mkdir -p "$fdir"
     ffmpeg -nostdin -v error -y -i "$src" "$fdir/f_%04d.png"
+    # ffmpeg drops transparency from 1-bit grayscale PNGs.
+    if [[ ! -e "$fdir/f_0002.png" && "$(ffprobe -v error -select_streams v:0 \
+          -show_entries stream=pix_fmt -of csv=p=0 "$src")" == monob* ]]; then
+      magick "$src" "PNG32:$fdir/f_0001.png"
+    fi
     echo "$stamp" > "$kdir/source.stamp"
   fi
   echo "$fdir"
@@ -497,7 +503,11 @@ prepare_frames() {
 source_shades() {
   local fdir="$1" hex r g b lum
   magick "$fdir"/*.png -append -depth 8 -unique-colors txt: 2>/dev/null \
-    | grep -oiE '#[0-9A-F]{6}' | tr '[:lower:]' '[:upper:]' | sort -u \
+    | awk 'match($0, /#[0-9A-Fa-f]+/) {
+        c = toupper(substr($0, RSTART, RLENGTH))
+        if (length(c) == 9 && substr(c, 8) == "00") next
+        print substr(c, 1, 7)
+      }' | sort -u \
     | while read -r hex; do
         r=$((16#${hex:1:2})); g=$((16#${hex:3:2})); b=$((16#${hex:5:2}))
         lum=$(( 299*r + 587*g + 114*b ))
@@ -776,6 +786,8 @@ build_variant() {
 
   local rdir="$(dirname "$fdir")/recolored/$name"
   rm -rf "$rdir"; mkdir -p "$rdir"
+  # ffmpeg reads animation frames back and needs an explicit alpha channel.
+  local png=""; (( still )) || png="PNG32:"
   local i f b sentinel; local -a args_src args_dst
   for f in "$fdir"/*.png; do
     b="$(basename "$f")"
@@ -790,8 +802,11 @@ build_variant() {
       args_dst+=(-fuzz 0 -fill "#${targets[$i]}" -opaque "$sentinel")
     done
     # TrueColor prevents grayscale inputs from collapsing color fills.
+    # Clearing hidden RGB stops it from surfacing in formats without alpha.
     magick "$f" -alpha off -colorspace sRGB -type TrueColor \
-      "${args_src[@]}" "${args_dst[@]}" "$rdir/$b"
+      "${args_src[@]}" "${args_dst[@]}" \
+      \( "$f" -alpha extract \) -compose CopyAlpha -composite \
+      -type TrueColorAlpha -background black -alpha background "$png$rdir/$b"
   done
 
   local dim w h
